@@ -83,3 +83,9 @@ const uint16_t PROGMEM encoder_map[][NUM_ENCODERS][2] = {
     [2] = { ENCODER_CCW_CW(KC_TRNS, KC_TRNS) },
     [3] = { ENCODER_CCW_CW(KC_TRNS, KC_TRNS) },
 };
+
+// Swap left Alt/Win on macOS/iOS so the key next to Space acts as Cmd. Not persisted to EEPROM.
+bool process_detected_host_os_user(os_variant_t os) {
+    keymap_config.swap_lalt_lgui = (os == OS_MACOS || os == OS_IOS);
+    return true;
+}
