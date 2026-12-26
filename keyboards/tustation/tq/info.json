@@ -1,0 +1,29 @@
+{
+    "manufacturer": "TuStation",
+    "maintainer": "TuStation",
+    "url": "http://wiki.tustation.cn:100",
+    "processor": "STM32F103",
+    "bootloader": "stm32duino",
+    "usb": {
+        "vid": "0x5451",
+        "device_version": "0.0.1"
+    },
+    "diode_direction": "COL2ROW",
+    "backlight": {
+        "driver": "custom",
+        "breathing": true,
+        "levels": 5,
+        "default": {
+            "on": true,
+            "brightness": 2,
+            "breathing": true
+        }
+    },
+    "features": {
+        "bootmagic": true,
+        "backlight": true,
+        "extrakey": true,
+        "mousekey": true,
+        "nkro": true
+    }
+}
