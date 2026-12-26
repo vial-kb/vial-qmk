@@ -28,9 +28,10 @@
 
 /* Select hand configuration */
 
-#define MASTER_LEFT
+// #define MASTER_LEFT
 // #define MASTER_RIGHT
-// #define EE_HANDS
+#define EE_HANDS  // handedness stored in each half's EEPROM; keymap.c makes the left half always master
 
 #define RGBLIGHT_SLEEP  // enable rgblight_suspend() and rgblight_wakeup() in keymap.c
 #define RGBLIGHT_TIMEOUT 600000  // ms to wait until rgblight time out, 600K ms is 10min.
+#define SPLIT_TRANSACTION_IDS_USER RPC_ID_USER_RGB_HEARTBEAT  // master -> slave heartbeat, slave goes dark when master is silent

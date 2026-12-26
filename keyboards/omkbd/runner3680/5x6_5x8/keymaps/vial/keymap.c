@@ -70,43 +70,116 @@ const uint16_t PROGMEM keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
       )
 };
 
-static uint32_t key_timer;           // timer for last keyboard activity, use 32bit value and function to make longer idle time possible
-static void refresh_rgb(void);       // refreshes the activity timer and RGB, invoke whenever any activity happens
-static void check_rgb_timeout(void); // checks if enough time has passed for RGB to timeout
-bool is_rgb_timeout = false;         // store if RGB has timed out or not in a boolean
+#include "usb_util.h"
 
-void refresh_rgb(void) {
-    key_timer = timer_read32(); // store time of last refresh
-    if (is_rgb_timeout)
-    {
-        is_rgb_timeout = false;
+/*
+ * Left half is always master, based on EEPROM handedness (EE_HANDS in config.h).
+ * QMK's default picks the master by waiting up to 2s for a host to enumerate USB
+ * (SPLIT_USB_DETECT, no VBUS pin on this board). If the keyboard powers up while
+ * the host is off, both halves become slaves, USB gets switched off, and the
+ * keyboard stays dead after the host boots until it is replugged.
+ * USB must always be plugged into the left half.
+ */
+bool is_keyboard_left_impl(void);
+bool is_keyboard_master_impl(void) {
+    bool is_master = is_keyboard_left_impl();
+    if (!is_master) {
+        usb_disconnect();
+    }
+    return is_master;
+}
+
+#ifdef RGBLIGHT_TIMEOUT
+#include "transactions.h"
+
+/*
+ * RGB off when idle or when no host is around. Only the master keeps time; when it
+ * turns off with rgblight_suspend(), QMK's normal rgblight split sync turns the
+ * slave off too.
+ *
+ * Master turns off when:
+ *  - no keypress for RGBLIGHT_TIMEOUT (counted from the later of last keypress
+ *    and host connecting, so lights come on for a while when the host boots)
+ *  - USB not connected to a host for RGB_HOST_AWAY_TIMEOUT (plugged in while
+ *    host is off)
+ * When the host suspends/shuts down with USB still powered, QMK's USB suspend
+ * loop turns the master's LEDs off but stops all split sync. So the master also
+ * sends a heartbeat with its rgblight on/off state; if the slave hears nothing
+ * for RGB_HEARTBEAT_TIMEOUT it turns off, and copies the master's state when
+ * heartbeats return.
+ */
+#define RGB_HEARTBEAT_INTERVAL 250  // ms between master heartbeats
+#define RGB_HEARTBEAT_TIMEOUT 1000  // ms of silence before the slave goes dark
+#define RGB_HOST_AWAY_TIMEOUT 2000  // ms without a USB host before the master goes dark
+
+static bool             is_rgb_off       = false; // master: we turned RGB off (idle or no host)
+static uint32_t         usb_last_active  = 0;     // master: last time USB was connected to a host
+static uint32_t         usb_active_since = 0;     // master: when the host last (re)appeared
+static uint32_t         last_heartbeat   = 0;     // master: last sent / slave: last received
+static bool             slave_dark       = false; // slave: turned off because master went silent
+static volatile bool    heartbeat_seen   = false; // slave: set by the serial thread
+static volatile uint8_t master_rgb_on    = 1;     // slave: master's rgblight state from last heartbeat
+
+static void rgb_heartbeat_slave_handler(uint8_t in_len, const void *in_data, uint8_t out_len, void *out_data) {
+    // runs in the split serial thread; just record it, LEDs are driven from the main loop
+    master_rgb_on  = *(const uint8_t *)in_data;
+    heartbeat_seen = true;
+}
+
+void keyboard_post_init_user(void) {
+    transaction_register_rpc(RPC_ID_USER_RGB_HEARTBEAT, rgb_heartbeat_slave_handler);
+    // give the master / the host a full timeout to show up after boot
+    last_heartbeat   = timer_read32();
+    usb_last_active  = timer_read32();
+    usb_active_since = timer_read32();
+}
+
+static void slave_rgb_task(void) {
+    if (heartbeat_seen) {
+        heartbeat_seen = false;
+        last_heartbeat = timer_read32();
+        if (slave_dark) {
+            slave_dark = false;
+            if (master_rgb_on) rgblight_enable_noeeprom();
+        }
+    } else if (!slave_dark && timer_elapsed32(last_heartbeat) > RGB_HEARTBEAT_TIMEOUT) {
+        slave_dark = true;
+        rgblight_disable_noeeprom();
+    }
+}
+
+static void master_rgb_task(void) {
+    if (timer_elapsed32(last_heartbeat) > RGB_HEARTBEAT_INTERVAL) {
+        uint8_t on = rgblight_is_enabled();
+        transaction_rpc_send(RPC_ID_USER_RGB_HEARTBEAT, sizeof(on), &on);
+        last_heartbeat = timer_read32();
+    }
+
+    if (usb_connected_state()) {
+        if (timer_elapsed32(usb_last_active) > RGB_HOST_AWAY_TIMEOUT) {
+            usb_active_since = timer_read32(); // host just came (back)
+        }
+        usb_last_active = timer_read32();
+    }
+    bool     host_away = timer_elapsed32(usb_last_active) > RGB_HOST_AWAY_TIMEOUT;
+    // master sees both halves' keys, so this covers the whole keyboard
+    uint32_t idle      = MIN(last_input_activity_elapsed(), timer_elapsed32(usb_active_since));
+    bool     want_off  = host_away || idle > RGBLIGHT_TIMEOUT;
+
+    if (want_off && !is_rgb_off) {
+        is_rgb_off = true;
+        rgblight_suspend();
+    } else if (!want_off && is_rgb_off) {
+        is_rgb_off = false;
         rgblight_wakeup();
     }
 }
-void check_rgb_timeout(void) {
-    if (!is_rgb_timeout && timer_elapsed32(key_timer) > RGBLIGHT_TIMEOUT) // check if RGB has already timeout and if enough time has passed
-    {
-        rgblight_suspend();
-        is_rgb_timeout = true;
+
+void housekeeping_task_user(void) {
+    if (is_keyboard_master()) {
+        master_rgb_task();
+    } else {
+        slave_rgb_task();
     }
 }
-/* Then, call the above functions from QMK's built in post processing functions like so */
-/* Runs at the end of each scan loop, check if RGB timeout has occured or not */
-void housekeeping_task_user(void) {
-#ifdef RGBLIGHT_TIMEOUT
-    check_rgb_timeout();
 #endif
-}
-/* Runs after each key press, check if activity occurred */
-void post_process_record_user(uint16_t keycode, keyrecord_t *record) {
-#ifdef RGBLIGHT_TIMEOUT
-    if (record->event.pressed)
-        refresh_rgb();
-#endif
-}
-/* Runs after each encoder tick, check if activity occurred */
-void post_encoder_update_user(uint8_t index, bool clockwise) {
-#ifdef RGBLIGHT_TIMEOUT
-    refresh_rgb();
-#endif
-}
