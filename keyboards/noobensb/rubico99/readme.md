@@ -1,9 +1,9 @@
-# Rubico99
+# Rubicō99
 
-A 99-key compact full-size keyboard PCB with Vial support.
+A 99-key compact NKL keyboard PCB with Vial support.
 
 * Keyboard Maintainer: [Henryk Zaborowski](https://github.com/henryk-zaborowski)
-* Hardware Supported: Rubico99 PCB (STM32F072CBT6)
+* Hardware Supported: [Rubicō99 PCB](https://github.com/henryk-zaborowski/Rubico99-PCB) (STM32F072CBT6)
 
 Make example for this keyboard (after setting up your build environment):
 
